@@ -2,8 +2,8 @@
 # Deploy quranweb on the server. Run ON THE SERVER by the GitHub workflows:
 #   ssh server 'bash -s' -- <qa|prod> <git-ref> < scripts/deploy.sh
 # nginx + certbot on the host already forward each domain to the local port below.
-#   qa   -> quranweb-qa.udienz.web.id, 127.0.0.1:3000
-#   prod -> quranweb.udienz.web.id,    127.0.0.1:3002
+#   qa   -> quranweb-qa.udienz.web.id, $BIND_ADDR:3000 (127.0.0.1 by default)
+#   prod -> quranweb.udienz.web.id,    $BIND_ADDR:3002
 set -euo pipefail
 
 ENVIRONMENT="${1:?usage: deploy.sh <qa|prod> <git-ref>}"
@@ -14,6 +14,10 @@ case "$ENVIRONMENT" in
   prod) PORT=3002 ;;
   *) echo "environment must be qa or prod" >&2; exit 2 ;;
 esac
+
+# The address the container's port is published on. nginx must reach it: 127.0.0.1 when nginx runs on the host,
+# the host's private address (for example the WireGuard one) when nginx runs in a container.
+BIND_ADDR="${BIND_ADDR:-127.0.0.1}"
 
 # The app reads its data from the local copy of the mirrors (EQuran.id format under
 # api/v2, fawazahmed0 format under quran-api), mounted read-only into the container, so
@@ -102,10 +106,10 @@ sudo docker build -t "$IMAGE" .
 sudo docker rm -f "$NAME" >/dev/null 2>&1 || true
 sudo docker run -d --name "$NAME" --restart unless-stopped \
   "${DATA_ARGS[@]}" \
-  -p "127.0.0.1:$PORT:3000" "$IMAGE" >/dev/null
+  -p "$BIND_ADDR:$PORT:3000" "$IMAGE" >/dev/null
 
 for i in $(seq 1 20); do
-  if [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/")" = "200" ]; then
+  if [ "$(curl -s -o /dev/null -w '%{http_code}' "http://$BIND_ADDR:$PORT/")" = "200" ]; then
     echo "deploy $ENVIRONMENT OK: $REF"
     sudo docker image prune -f >/dev/null
     # Every build leaves its builder stage (about 700 MB) as build cache, and `image prune` does not touch it: 14 GB filled
@@ -123,6 +127,6 @@ if [ -n "$PREVIOUS" ]; then
   sudo docker rm -f "$NAME" >/dev/null 2>&1 || true
   sudo docker run -d --name "$NAME" --restart unless-stopped \
     "${DATA_ARGS[@]}" \
-    -p "127.0.0.1:$PORT:3000" "$PREVIOUS" >/dev/null
+    -p "$BIND_ADDR:$PORT:3000" "$PREVIOUS" >/dev/null
 fi
 exit 1
